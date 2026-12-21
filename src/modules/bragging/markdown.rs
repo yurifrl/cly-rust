@@ -70,34 +70,61 @@ fn match_numbered_item(line: &str) -> Option<(usize, &str)> {
     Some((number, rest))
 }
 
-fn is_placeholder_line(line: &str) -> bool {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return false;
+fn strip_list_marker(text: &str) -> Option<&str> {
+    let mut chars = text.chars();
+    let first = chars.next()?;
+    let rest = chars.as_str();
+    if matches!(first, '-' | '*' | '+') {
+        return (rest.is_empty() || rest.starts_with(char::is_whitespace)).then_some(rest);
     }
-    if let Some((_, rest)) = match_numbered_item(line) {
-        if rest.trim().is_empty() {
-            return true;
+    if first.is_ascii_digit() {
+        let digits = text.chars().take_while(|ch| ch.is_ascii_digit()).count();
+        let after = &text[digits..];
+        let after = after.strip_prefix('.').or_else(|| after.strip_prefix(')'))?;
+        if after.is_empty() || after.starts_with(char::is_whitespace) {
+            return Some(after);
         }
     }
-    matches!(trimmed, "-" | "*" | "+" | "1." | "- [ ]" | "* [ ]")
+    None
 }
 
-/// True when the configured heading exists and has at least one meaningful line under it.
+fn strip_checkbox(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix('[')?;
+    let close = rest.find(']')?;
+    let mark = rest[..close].trim();
+    if mark.is_empty() || mark.eq_ignore_ascii_case("x") {
+        Some(&rest[close + 1..])
+    } else {
+        None
+    }
+}
+
+/// Text left after removing blockquote, list, and task-checkbox markers.
+fn item_text(line: &str) -> &str {
+    let trimmed = line.trim();
+    let trimmed = match trimmed.strip_prefix('>') {
+        Some(rest) => rest.trim_start(),
+        None => trimmed,
+    };
+    let after_marker = strip_list_marker(trimmed).unwrap_or(trimmed).trim_start();
+    strip_checkbox(after_marker).unwrap_or(after_marker).trim()
+}
+
+/// False for blank lines and empty list/checkbox items such as `1. `, `-`, or `- [ ]`.
+fn is_placeholder_line(line: &str) -> bool {
+    !line.trim().is_empty() && item_text(line).is_empty()
+}
+
+/// True when the configured heading exists and has at least one line with real text under it.
 pub fn section_has_content(content: &str, heading: &str) -> bool {
     let lines: Vec<&str> = content.lines().collect();
     let Some(heading_index) = find_heading_index(&lines, heading) else {
         return false;
     };
     let end = section_end(&lines, heading_index, heading);
-    for line in &lines[heading_index + 1..end] {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed == "---" || is_placeholder_line(line) {
-            continue;
-        }
-        return true;
-    }
-    false
+    lines[heading_index + 1..end]
+        .iter()
+        .any(|line| !item_text(line).is_empty())
 }
 
 /// Adds the configured heading with a numbered placeholder if it is missing.
@@ -225,6 +252,49 @@ mod tests {
     fn existing_item_counts_as_content() {
         let note = format!("{HEADING}\n1. shipped it\n\n---\n");
         assert!(section_has_content(&note, HEADING));
+    }
+
+    #[test]
+    fn empty_items_are_not_content() {
+        for item in [
+            "1.",
+            "1. ",
+            "2) ",
+            "-",
+            "*",
+            "+",
+            "- [ ]",
+            "- [ ] ",
+            "* [ ]",
+            "+ [ ]",
+            "- [x]",
+            "- [X]",
+            "1. [ ]",
+            "1. [x]",
+        ] {
+            let note = format!("{HEADING}\n{item}\n\n---\n## Next\n");
+            assert!(
+                !section_has_content(&note, HEADING),
+                "empty item counted as content: {item:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn items_with_text_are_content() {
+        for item in [
+            "1. shipped it",
+            "- real note",
+            "- [ ] planned task",
+            "- [x] done task",
+            "1) finished thing",
+        ] {
+            let note = format!("{HEADING}\n{item}\n\n---\n## Next\n");
+            assert!(
+                section_has_content(&note, HEADING),
+                "real text ignored: {item:?}"
+            );
+        }
     }
 
     #[test]
