@@ -17,7 +17,8 @@ tasks:
       - cargo run --bin bragging -- {{.CLI_ARGS}}
 
   install:
-    desc: Install bragging to ~/.local/bin
+    desc: Install cly-rust and bragging to ~/.local/bin
     deps: [build]
     cmds:
-      - install -m 0755 target/release/bragging "$$HOME/.local/bin/bragging"
+      - install -m 0755 target/release/cly-rust "$HOME/.local/bin/cly-rust"
+      - install -m 0755 target/release/bragging "$HOME/.local/bin/bragging"
