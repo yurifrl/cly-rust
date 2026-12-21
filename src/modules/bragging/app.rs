@@ -1,4 +1,8 @@
-use std::{fs::File, rc::Rc};
+use std::{
+    fs::File,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use anyhow::Result;
 use gpui::{
@@ -12,6 +16,7 @@ use super::config::Config;
 use super::input::{self, LineInput};
 use super::store::NoteStore;
 use super::theme::{is_dark, palette};
+use super::wake;
 use crate::pkg::log;
 
 actions!(bragging, [NextLine, SaveAndClose, Snooze]);
@@ -249,21 +254,38 @@ impl BraggingView {
         self.closing = true;
         let runtime = self.runtime.clone();
         let delay = self.runtime.config.snooze;
+        let state_dir = super::state_dir();
+        let wake_revision = wake::revision(&state_dir);
         log::info(format!(
             "closed empty; snoozing for {}",
             self.runtime.config.snooze_label()
         ));
 
         cx.spawn(async move |_weak, cx| {
-            cx.background_executor().timer(delay).await;
-            cx.update(|cx| {
-                let already_filled = runtime.store.has_content().unwrap_or(false);
-                if already_filled {
-                    log::info("accomplishments already filled in today's note; exiting");
-                    cx.quit();
-                    return;
+            let deadline = Instant::now() + delay;
+            let poll_every = Duration::from_millis(200);
+            let woken = loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break false;
                 }
-                log::info("snooze elapsed; showing prompt again");
+                cx.background_executor().timer(remaining.min(poll_every)).await;
+                if wake::revision(&state_dir) != wake_revision {
+                    break true;
+                }
+            };
+            cx.update(|cx| {
+                if woken {
+                    log::info("show requested; showing prompt again");
+                } else {
+                    let already_filled = runtime.store.has_content().unwrap_or(false);
+                    if already_filled {
+                        log::info("accomplishments already filled in today's note; exiting");
+                        cx.quit();
+                        return;
+                    }
+                    log::info("snooze elapsed; showing prompt again");
+                }
                 if let Err(err) = open_prompt_window(runtime.clone(), cx) {
                     log::error(format!("could not reopen prompt: {err:#}"));
                     cx.quit();

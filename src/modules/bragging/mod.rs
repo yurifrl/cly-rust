@@ -7,6 +7,7 @@ pub mod markdown;
 pub mod store;
 pub mod template;
 pub mod theme;
+mod wake;
 
 use std::{
     env, fs,
@@ -119,8 +120,17 @@ pub fn run(matches: &ArgMatches) -> Result<()> {
     match lock.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => {
-            log::info("another Bragging prompt is already running; exiting");
-            return Ok(());
+            match wake::request(&state_dir) {
+                Ok(()) => {
+                    log::info("another Bragging prompt is running; asked it to show again");
+                    return Ok(());
+                }
+                Err(err) => {
+                    return Err(err).context(
+                        "another Bragging prompt is running and could not be asked to show",
+                    );
+                }
+            }
         }
         Err(TryLockError::Error(err)) => {
             return Err(err).context("could not lock bragging.lock");
