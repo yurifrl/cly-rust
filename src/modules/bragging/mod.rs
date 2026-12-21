@@ -85,7 +85,7 @@ pub fn run(matches: &ArgMatches) -> Result<()> {
         if entries.is_empty() {
             bail!("--save-text has no non-empty entries");
         }
-        let path = store.save_entries(&entries)?;
+        let path = store.append_entries(&entries)?;
         log::info(format!("saved {} item(s) to {}", entries.len(), path.display()));
         return Ok(());
     }

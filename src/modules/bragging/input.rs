@@ -1,11 +1,12 @@
-// Adapted from GPUI's input example (Apache-2.0), reduced to single-line fields.
+// Adapted from GPUI's input example (Apache-2.0): a text field without newlines that
+// shows a fixed number of rows and wraps its text across them.
 use std::ops::Range;
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, FocusHandle, Focusable, GlobalElementId, Hsla,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels,
-    Point, ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window,
+    Point, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine,
     actions, div, fill, point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::*;
@@ -39,7 +40,10 @@ pub struct LineInput {
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
-    last_layout: Option<ShapedLine>,
+    /// How many rows tall the field is; longer text wraps across them.
+    rows: usize,
+    last_layout: Option<WrappedLine>,
+    last_line_height: Pixels,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
 }
@@ -50,6 +54,7 @@ impl LineInput {
         placeholder_color: Hsla,
         cursor_color: Hsla,
         selection_color: Hsla,
+        rows: usize,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
@@ -62,7 +67,9 @@ impl LineInput {
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
+            rows: rows.max(1),
             last_layout: None,
+            last_line_height: px(0.),
             last_bounds: None,
             is_selecting: false,
         }
@@ -238,7 +245,9 @@ impl LineInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left())
+        let (Ok(index) | Err(index)) =
+            line.closest_index_for_position(position - bounds.origin, self.last_line_height);
+        index
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -447,15 +456,12 @@ impl EntityInputHandler for LineInput {
             return None;
         }
         let range = self.range_from_utf16(&range_utf16);
+        let line_height = self.last_line_height;
+        let start = last_layout.position_for_index(range.start, line_height)?;
+        let end = last_layout.position_for_index(range.end, line_height)?;
         Some(Bounds::from_corners(
-            point(
-                bounds.left() + last_layout.x_for_index(range.start),
-                bounds.top(),
-            ),
-            point(
-                bounds.left() + last_layout.x_for_index(range.end),
-                bounds.bottom(),
-            ),
+            bounds.origin + start,
+            bounds.origin + point(end.x.max(start.x), start.y + line_height),
         ))
     }
 
@@ -483,7 +489,8 @@ impl EntityInputHandler for LineInput {
         if last_layout.text != self.content {
             return None;
         }
-        let utf8_index = last_layout.closest_index_for_x(line_point.x);
+        let (Ok(utf8_index) | Err(utf8_index)) =
+            last_layout.closest_index_for_position(line_point, self.last_line_height);
         Some(self.offset_to_utf16(utf8_index))
     }
 }
@@ -493,9 +500,9 @@ struct TextElement {
 }
 
 struct PrepaintState {
-    line: Option<ShapedLine>,
+    line: Option<WrappedLine>,
     cursor: Option<PaintQuad>,
-    selection: Option<PaintQuad>,
+    selection: Vec<PaintQuad>,
 }
 
 impl Element for TextElement {
@@ -519,7 +526,8 @@ impl Element for TextElement {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        style.size.height = window.line_height().into();
+        let rows = self.input.read(cx).rows;
+        style.size.height = (window.line_height() * rows).into();
         (window.request_layout(style, [], cx), ())
     }
 
@@ -580,40 +588,46 @@ impl Element for TextElement {
         };
 
         let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_height = window.line_height();
+        let wrap_width = (input.rows > 1).then_some(bounds.size.width);
         let line = window
             .text_system()
-            .shape_line(display_text, font_size, &runs, None);
+            .shape_text(display_text, font_size, &runs, wrap_width, None)
+            .ok()
+            .and_then(|lines| lines.into_iter().next())
+            .expect("text without newlines shapes into one wrapped line");
 
-        let cursor_pos = line.x_for_index(cursor);
-        let (selection, cursor) = if selected_range.is_empty() {
-            (
-                None,
-                Some(fill(
-                    Bounds::new(
-                        point(bounds.left() + cursor_pos, bounds.top()),
-                        size(px(2.), bounds.bottom() - bounds.top()),
-                    ),
-                    input.cursor_color,
-                )),
-            )
+        let position = |index: usize| {
+            bounds.origin + line.position_for_index(index, line_height).unwrap_or_default()
+        };
+        let mut selection = Vec::new();
+        let mut cursor_quad = None;
+        if selected_range.is_empty() {
+            cursor_quad = Some(fill(
+                Bounds::new(position(cursor), size(px(2.), line_height)),
+                input.cursor_color,
+            ));
         } else {
-            (
-                Some(fill(
+            // One rectangle per visual row the selection touches.
+            let start = position(selected_range.start);
+            let end = position(selected_range.end);
+            let mut row_start = start;
+            while row_start.y < end.y {
+                selection.push(fill(
                     Bounds::from_corners(
-                        point(
-                            bounds.left() + line.x_for_index(selected_range.start),
-                            bounds.top(),
-                        ),
-                        point(
-                            bounds.left() + line.x_for_index(selected_range.end),
-                            bounds.bottom(),
-                        ),
+                        row_start,
+                        point(bounds.right(), row_start.y + line_height),
                     ),
                     input.selection_color,
-                )),
-                None,
-            )
-        };
+                ));
+                row_start = point(bounds.left(), row_start.y + line_height);
+            }
+            selection.push(fill(
+                Bounds::from_corners(row_start, point(end.x, end.y + line_height)),
+                input.selection_color,
+            ));
+        }
+        let cursor = cursor_quad;
         PrepaintState {
             line: Some(line),
             cursor,
@@ -637,7 +651,7 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
-        if let Some(selection) = prepaint.selection.take() {
+        for selection in prepaint.selection.drain(..) {
             window.paint_quad(selection)
         }
         let line = prepaint.line.take().unwrap();
@@ -657,7 +671,9 @@ impl Element for TextElement {
             window.paint_quad(cursor);
         }
 
+        let line_height = window.line_height();
         self.input.update(cx, |input, _cx| {
+            input.last_line_height = line_height;
             input.last_layout = Some(line);
             input.last_bounds = Some(bounds);
         });

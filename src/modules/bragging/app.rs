@@ -3,7 +3,7 @@ use std::{fs::File, rc::Rc};
 use anyhow::Result;
 use gpui::{
     actions, div, prelude::*, px, size, ActivationPolicy, App, Bounds, Context, Entity,
-    FontWeight, Hsla, KeyBinding, QuitMode, Render, Subscription, TitlebarOptions, Window,
+    FontWeight, Hsla, KeyBinding, QuitMode, Render, ScrollHandle, Subscription, TitlebarOptions, Window,
     WindowBounds, WindowKind, WindowOptions,
 };
 use gpui_platform::application;
@@ -15,6 +15,9 @@ use super::theme::{is_dark, palette};
 use crate::pkg::log;
 
 actions!(bragging, [NextLine, SaveAndClose, Snooze]);
+
+/// Rows of text the first input shows before it would overflow.
+const INPUT_ROWS: usize = 3;
 
 pub struct Runtime {
     pub config: Config,
@@ -40,7 +43,11 @@ enum Status {
 
 pub struct BraggingView {
     runtime: Rc<Runtime>,
+    /// The first input is where new items are typed; the rest are the items, in note order.
     lines: Vec<Entity<LineInput>>,
+    items_scroll: ScrollHandle,
+    /// The items as last written to the note, to write only real changes.
+    synced: Vec<String>,
     _subscriptions: Vec<Subscription>,
     status: Option<Status>,
     closing: bool,
@@ -52,12 +59,19 @@ impl BraggingView {
         let mut view = Self {
             runtime,
             lines: Vec::new(),
+            items_scroll: ScrollHandle::new(),
+            synced: Vec::new(),
             _subscriptions: Vec::new(),
             status: None,
             closing: false,
             finished: false,
         };
-        view.push_line(0, None, dark, cx);
+        // An empty input always comes first; what the note already has sits below it.
+        view.push_line(0, dark, cx);
+        for entry in view.runtime.store.entries() {
+            view.push_item(entry, dark, cx);
+        }
+        view.synced = view.item_entries(cx);
         view
     }
 
@@ -71,6 +85,7 @@ impl BraggingView {
                 this.status = None;
                 cx.notify();
             }
+            this.sync_items(cx);
         });
         self._subscriptions.push(subscription);
     }
@@ -78,15 +93,14 @@ impl BraggingView {
     fn push_line(
         &mut self,
         index: usize,
-        placeholder: Option<&'static str>,
         dark: bool,
         cx: &mut Context<Self>,
     ) -> Entity<LineInput> {
-        let placeholder = placeholder.unwrap_or(if index == 0 {
-            "Type your first accomplishment…"
+        let placeholder = if index == 0 {
+            "Type an accomplishment…"
         } else {
-            "Next accomplishment…"
-        });
+            ""
+        };
         let colors = palette(dark);
         let placeholder_color: Hsla = colors.placeholder.into();
         let cursor_color: Hsla = colors.cursor.into();
@@ -98,6 +112,7 @@ impl BraggingView {
                 placeholder_color,
                 cursor_color,
                 selection_color,
+                if index == 0 { INPUT_ROWS } else { 1 },
                 cx,
             )
         });
@@ -106,9 +121,41 @@ impl BraggingView {
         line
     }
 
-    fn collect_entries(&self, cx: &Context<Self>) -> Vec<String> {
-        self.lines
+    fn push_item(&mut self, entry: String, dark: bool, cx: &mut Context<Self>) {
+        let line = self.push_line(self.lines.len(), dark, cx);
+        line.update(cx, |line, cx| line.set_content(entry, cx));
+    }
+
+    fn item_entries(&self, cx: &Context<Self>) -> Vec<String> {
+        self.lines[1..]
             .iter()
+            .map(|line| line.read(cx).content().trim().to_string())
+            .filter(|entry| !entry.is_empty())
+            .collect()
+    }
+
+    /// Writes the items to the note as soon as they differ from what it holds.
+    fn sync_items(&mut self, cx: &mut Context<Self>) {
+        let entries = self.item_entries(cx);
+        if entries == self.synced {
+            return;
+        }
+        match self.runtime.store.save_entries(&entries) {
+            Ok(_) => self.synced = entries,
+            Err(err) => {
+                log::error(format!("save failed: {err:#}"));
+                self.status = Some(Status::Error(format!("Couldn't save: {err}")));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Entries in note order: the items, then whatever is still typed in the first input.
+    fn collect_entries(&self, cx: &Context<Self>) -> Vec<String> {
+        let (input, items) = self.lines.split_at(1);
+        items
+            .iter()
+            .chain(input)
             .map(|line| line.read(cx).content().trim().to_string())
             .filter(|entry| !entry.is_empty())
             .collect()
@@ -141,12 +188,15 @@ impl BraggingView {
             return;
         }
 
-        let insert_at = index + 1;
-        let line = self.push_line(insert_at, None, is_dark(window.appearance()), cx);
-        let handle = line.read(cx).focus_handle();
-        window.focus(&handle, cx);
+        // Enter moves what was typed to the end of the list; the cursor stays in the first input.
+        if index == 0 {
+            self.push_item(content, is_dark(window.appearance()), cx);
+            self.lines[0].update(cx, |line, cx| line.set_content("", cx));
+            self.items_scroll.scroll_to_bottom();
+            self.sync_items(cx);
+        }
         self.status = None;
-        cx.notify();
+        self.focus_line(0, window, cx);
     }
 
     fn save_and_close(
@@ -268,8 +318,10 @@ impl Render for BraggingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dark = is_dark(window.appearance());
         let pal = palette(dark);
-        let target_label = self.runtime.store.target.label();
-        let path_text = self.runtime.store.note_path().display().to_string();
+        let path_text = format!(
+            "{} · created from template if missing",
+            self.runtime.store.relative_note_path().display()
+        );
         let prompt_text = self.runtime.config.prompt_text.clone();
         let snooze_label = self.runtime.config.snooze_label();
         let hint = if cfg!(target_os = "macos") {
@@ -282,7 +334,7 @@ impl Render for BraggingView {
         for (index, line) in self.lines.iter().enumerate() {
             let focused = line.read(cx).focus_handle().is_focused(window);
             let border_color = if focused { pal.accent } else { pal.border };
-            let number_color = if focused { pal.accent } else { pal.muted };
+            let ring_color = if focused { pal.focus_ring } else { pal.surface };
             let row = div()
                 .flex()
                 .flex_row()
@@ -294,35 +346,49 @@ impl Render for BraggingView {
                         .justify_end()
                         .w(px(22.))
                         .text_size(px(14.))
-                        .text_color(number_color)
-                        .child(format!("{}.", index + 1)),
+                        .text_color(pal.muted)
+                        .child(if index == 0 {
+                            String::new()
+                        } else {
+                            format!("{index}.")
+                        }),
                 )
                 .child(
+                    // The outer box is the focus ring around the input.
                     div()
-                        .flex()
-                        .items_center()
                         .flex_1()
                         .min_w(px(0.))
-                        .h(px(38.))
-                        .px(px(12.))
-                        .bg(pal.input_bg)
-                        .border_1()
-                        .border_color(border_color)
-                        .rounded(px(7.))
-                        .text_color(pal.fg)
-                        .child(line.clone()),
+                        .p(px(3.))
+                        .rounded(px(10.))
+                        .bg(ring_color)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .py(px(8.))
+                                .px(px(12.))
+                                .overflow_hidden()
+                                .bg(pal.surface)
+                                .border_1()
+                                .border_color(border_color)
+                                .rounded(px(7.))
+                                .text_color(pal.fg)
+                                .child(line.clone()),
+                        ),
                 );
             rows.push(row);
         }
 
+        let input_row = rows.remove(0);
         let items = div()
             .id("items")
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(2.))
             .flex_1()
             .min_h(px(0.))
             .overflow_y_scroll()
+            .track_scroll(&self.items_scroll)
             .children(rows);
 
         let status_view = div().text_size(px(12.)).text_color(pal.fg);
@@ -342,7 +408,9 @@ impl Render for BraggingView {
             .size_full()
             .bg(pal.surface)
             .text_color(pal.fg)
-            .p(px(24.))
+            .px(px(32.))
+            .pt(px(24.))
+            .pb(px(22.))
             .gap(px(14.))
             .on_action(cx.listener(Self::next_line))
             .on_action(cx.listener(Self::save_and_close))
@@ -354,22 +422,9 @@ impl Render for BraggingView {
                     .gap(px(4.))
                     .child(
                         div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(px(18.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(prompt_text),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(pal.muted)
-                                    .child(target_label),
-                            ),
+                            .text_size(px(18.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(prompt_text),
                     )
                     .child(
                         div()
@@ -378,6 +433,7 @@ impl Render for BraggingView {
                             .child(path_text),
                     ),
             )
+            .child(input_row)
             .child(items)
             .child(
                 div()

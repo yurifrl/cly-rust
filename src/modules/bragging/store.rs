@@ -47,12 +47,32 @@ impl NoteStore {
         Ok(markdown::section_has_content(&content, &self.heading))
     }
 
+    /// Items already under the heading; empty when the note is missing or unreadable.
+    pub fn entries(&self) -> Vec<String> {
+        fs::read_to_string(self.note_path())
+            .map(|content| markdown::read_entries(&content, &self.heading))
+            .unwrap_or_default()
+    }
+
+    pub fn relative_note_path(&self) -> PathBuf {
+        daily::relative_note_path(&self.daily, self.target)
+    }
+
+    /// Replaces the list under the heading with `entries`.
     pub fn save_entries(&self, entries: &[String]) -> Result<PathBuf> {
+        self.update(|content| markdown::replace_entries(content, &self.heading, entries))
+    }
+
+    /// Adds `entries` after the items already under the heading.
+    pub fn append_entries(&self, entries: &[String]) -> Result<PathBuf> {
+        self.update(|content| markdown::append_entries(content, &self.heading, entries))
+    }
+
+    fn update(&self, edit: impl FnOnce(&str) -> String) -> Result<PathBuf> {
         let path = self.ensure_note()?;
         let content = fs::read_to_string(&path)
             .with_context(|| format!("could not read {}", path.display()))?;
-        let updated = markdown::append_entries(&content, &self.heading, entries);
-        fs::write(&path, updated)
+        fs::write(&path, edit(&content))
             .with_context(|| format!("could not write {}", path.display()))?;
         Ok(path)
     }
