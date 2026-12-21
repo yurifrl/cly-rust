@@ -93,6 +93,17 @@ bragging --save-text $'One\nTwo'  # headless write for tests/automation
 
 `--if-due` guards the `run_on_start` tick so the popup only appears at/after the configured hour. Snoozing stays inside the running process; the 18:00 schedule only starts it.
 
+## Update
+
+`cly-rust update` (alias `cly-rust u`) pulls the local source checkout, increments the alpha version stored in `.local-version`, builds the release binaries, ad-hoc signs them on macOS, and installs `cly-rust` and `bragging` to `~/.local/bin`:
+
+```bash
+cly-rust u
+cly-rust update --source ~/DotFiles/submodules/cly-rust --install-dir ~/.local/bin
+```
+
+Environment overrides: `CLY_RUST_SOURCE_DIR`, `CLY_RUST_INSTALL_DIR`.
+
 ## Build / Test
 
 ```bash

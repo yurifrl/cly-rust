@@ -1,6 +1,5 @@
 use std::{
     env, fs,
-    ffi::OsString,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -65,7 +64,10 @@ fn resolve_source_dir(flag: Option<&str>) -> PathBuf {
     if let Some(dir) = flag.filter(|value| !value.trim().is_empty()) {
         return expand_path(dir);
     }
-    if let Some(dir) = env::var("CLY_RUST_SOURCE_DIR").ok().filter(|value| !value.trim().is_empty()) {
+    if let Some(dir) = env::var("CLY_RUST_SOURCE_DIR")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+    {
         return expand_path(&dir);
     }
     expand_path(DEFAULT_SOURCE_DIR)
@@ -75,7 +77,10 @@ fn resolve_install_dir(flag: Option<&str>) -> PathBuf {
     if let Some(dir) = flag.filter(|value| !value.trim().is_empty()) {
         return expand_path(dir);
     }
-    if let Some(dir) = env::var("CLY_RUST_INSTALL_DIR").ok().filter(|value| !value.trim().is_empty()) {
+    if let Some(dir) = env::var("CLY_RUST_INSTALL_DIR")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+    {
         return expand_path(&dir);
     }
     expand_path(DEFAULT_INSTALL_DIR)
@@ -88,8 +93,12 @@ fn git_pull(source_dir: &Path) {
         .status()
     {
         Ok(status) if status.success() => {}
-        Ok(status) => eprintln!("⚠️  git pull --rebase failed ({status}); continuing with local checkout"),
-        Err(err) => eprintln!("⚠️  could not run git pull --rebase: {err}; continuing with local checkout"),
+        Ok(status) => {
+            eprintln!("⚠️  git pull --rebase failed ({status}); continuing with local checkout")
+        }
+        Err(err) => {
+            eprintln!("⚠️  could not run git pull --rebase: {err}; continuing with local checkout")
+        }
     }
 }
 
@@ -110,8 +119,12 @@ fn build_release(source_dir: &Path, version: &str) -> Result<()> {
 }
 
 fn install_binaries(source_dir: &Path, install_dir: &Path) -> Result<()> {
-    fs::create_dir_all(install_dir)
-        .with_context(|| format!("could not create install directory {}", install_dir.display()))?;
+    fs::create_dir_all(install_dir).with_context(|| {
+        format!(
+            "could not create install directory {}",
+            install_dir.display()
+        )
+    })?;
 
     let release_dir = source_dir.join("target").join("release");
     for binary in BINARIES {
@@ -142,8 +155,7 @@ fn install_binary(src: &Path, dst: &Path) -> Result<()> {
     let result = (|| -> Result<()> {
         set_executable(&tmp)?;
         codesign(&tmp);
-        fs::rename(&tmp, dst)
-            .with_context(|| format!("could not install {}", dst.display()))?;
+        fs::rename(&tmp, dst).with_context(|| format!("could not install {}", dst.display()))?;
         Ok(())
     })();
 
@@ -284,7 +296,7 @@ fn home_dir() -> PathBuf {
     env::var_os("HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| OsString::from("~").into())
+        .unwrap_or_else(|| PathBuf::from("~"))
 }
 
 #[cfg(test)]
@@ -308,7 +320,13 @@ mod tests {
     #[test]
     fn next_alpha_increments_local_counter_and_resets_on_new_tag() {
         assert_eq!(next_alpha("1.0.11-alpha.3", None), "1.0.11-alpha.4");
-        assert_eq!(next_alpha("1.0.11-alpha.3", Some("1.0.12")), "1.0.12-alpha.1");
-        assert_eq!(next_alpha("", None), format!("{}-alpha.1", env!("CARGO_PKG_VERSION")));
+        assert_eq!(
+            next_alpha("1.0.11-alpha.3", Some("1.0.12")),
+            "1.0.12-alpha.1"
+        );
+        assert_eq!(
+            next_alpha("", None),
+            format!("{}-alpha.1", env!("CARGO_PKG_VERSION"))
+        );
     }
 }
