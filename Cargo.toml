@@ -1,0 +1,32 @@
+[package]
+name = "cly-rust"
+version = "0.1.0"
+edition = "2024"
+description = "Modular Rust CLI utilities, starting with a daily Accomplishments popup"
+license = "Apache-2.0"
+
+[lib]
+name = "cly_rust"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cly-rust"
+path = "src/main.rs"
+
+[[bin]]
+name = "bragging"
+path = "src/bin/bragging.rs"
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive"] }
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["wayland", "x11", "runtime_shaders"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-segmentation = "1"
+
+[dev-dependencies]
+tempfile = "3"

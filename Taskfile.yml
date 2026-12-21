@@ -1,0 +1,23 @@
+version: '3'
+
+tasks:
+  build:
+    desc: Build release binaries
+    cmds:
+      - cargo build --release
+
+  test:
+    desc: Run tests
+    cmds:
+      - cargo test
+
+  run:
+    desc: Run bragging manually
+    cmds:
+      - cargo run --bin bragging -- {{.CLI_ARGS}}
+
+  install:
+    desc: Install bragging to ~/.local/bin
+    deps: [build]
+    cmds:
+      - install -m 0755 target/release/bragging "$$HOME/.local/bin/bragging"
