@@ -542,7 +542,9 @@ fn open_prompt_window(runtime: Rc<Runtime>, cx: &mut App) -> Result<()> {
         }),
         focus: true,
         show: true,
-        kind: WindowKind::Normal,
+        // Keep the daily prompt visible above normal application windows while
+        // preserving normal keyboard focus for entering accomplishments.
+        kind: WindowKind::Floating,
         is_resizable: false,
         is_minimizable: false,
         window_min_size: Some(size(px(460.), px(320.))),
