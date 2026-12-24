@@ -37,6 +37,7 @@ At 18:00 a floating-window popup asks what you accomplished today and writes num
 
 ### Behavior
 
+- On macOS, the prompt stays above regular windows across Spaces, including full-screen apps. Switching apps leaves the prompt visible and lets the other app take keyboard focus.
 - **First keystroke** goes straight into the first input — no click needed.
 - **Enter** commits the current line and creates the next editable numbered line.
 - All numbered lines stay editable.

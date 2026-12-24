@@ -855,6 +855,8 @@ dependencies = [
  "clap",
  "gpui",
  "gpui_platform",
+ "objc2-app-kit 0.3.2",
+ "raw-window-handle",
  "regex",
  "serde",
  "serde_json",

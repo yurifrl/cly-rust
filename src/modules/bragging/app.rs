@@ -537,6 +537,30 @@ fn register_key_bindings(cx: &mut App) {
     cx.bind_keys(bindings);
 }
 
+#[cfg(target_os = "macos")]
+fn pin_prompt(window: &Window) -> Result<()> {
+    use objc2_app_kit::{NSModalPanelWindowLevel, NSView, NSWindowCollectionBehavior as Behavior};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let handle = HasWindowHandle::window_handle(window)?;
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        anyhow::bail!("expected an AppKit window");
+    };
+    // SAFETY: GPUI supplies a live NSView on the main thread. Only borrow it
+    // during this window update, while the GPUI handle is valid.
+    let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+    let panel = view
+        .window()
+        .ok_or_else(|| anyhow::anyhow!("detached prompt view"))?;
+    panel.setHidesOnDeactivate(false);
+    panel.setCanHide(false);
+    panel.setCollectionBehavior(
+        Behavior::CanJoinAllSpaces | Behavior::FullScreenAuxiliary | Behavior::Stationary,
+    );
+    panel.setLevel(NSModalPanelWindowLevel);
+    Ok(())
+}
+
 fn open_prompt_window(runtime: Rc<Runtime>, cx: &mut App) -> Result<()> {
     if let Err(err) = runtime.store.ensure_note() {
         log::warn(format!("could not create daily note: {err:#}"));
@@ -578,6 +602,10 @@ fn open_prompt_window(runtime: Rc<Runtime>, cx: &mut App) -> Result<()> {
         Ok(window) => {
             let result = cx.update(|cx| {
                 window.update(cx, |view, window, cx| {
+                    #[cfg(target_os = "macos")]
+                    if let Err(err) = pin_prompt(window) {
+                        log::warn(format!("could not pin prompt: {err:#}"));
+                    }
                     cx.activate(true);
                     window.activate_window();
                     view.focus_first(window, cx);
