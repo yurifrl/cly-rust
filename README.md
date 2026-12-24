@@ -40,6 +40,7 @@ At 18:00 a floating-window popup asks what you accomplished today and writes num
 - **First keystroke** goes straight into the first input — no click needed.
 - **Enter** commits the current line and creates the next editable numbered line.
 - All numbered lines stay editable.
+- In any input, **Ctrl+A** (macOS) and **Ctrl+E** move to the start and end. **Ctrl+B/F** move left/right, **Ctrl+H/D** delete backward/forward, **Ctrl+W** deletes the previous whitespace-delimited word, and **Ctrl+U/K** delete to the start/end. Select all with **⌘A** on macOS or **Ctrl+A** elsewhere.
 - **⌘Enter** (macOS) / **CtrlEnter** (Linux/Windows) saves and closes.
 - **Esc** or closing the window with no entries snoozes and reopens after the configured snooze.
 - Closing with typed entries saves them (cannot skip by closing).

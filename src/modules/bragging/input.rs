@@ -16,6 +16,9 @@ actions!(
     [
         Backspace,
         Delete,
+        DeleteWordLeft,
+        DeleteToStart,
+        DeleteToEnd,
         Left,
         Right,
         SelectLeft,
@@ -29,6 +32,22 @@ actions!(
         Copy,
     ]
 );
+
+fn previous_word_start(prefix: &str) -> usize {
+    let mut start = prefix.len();
+    let mut in_word = false;
+    for (index, grapheme) in prefix.grapheme_indices(true).rev() {
+        if grapheme.trim().is_empty() {
+            if in_word {
+                break;
+            }
+        } else {
+            in_word = true;
+        }
+        start = index;
+    }
+    start
+}
 
 pub struct LineInput {
     focus_handle: FocusHandle,
@@ -129,27 +148,35 @@ impl LineInput {
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_range.is_empty() {
-            let prev = self.previous_boundary(self.cursor_offset());
-            if self.cursor_offset() == prev {
-                window.play_system_bell();
-                return;
-            }
-            self.select_to(prev, window, cx)
-        }
-        self.replace_text_in_range(None, "", window, cx)
+        self.delete_to(self.previous_boundary(self.cursor_offset()), window, cx);
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_to(self.next_boundary(self.cursor_offset()), window, cx);
+    }
+
+    fn delete_to(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
-            let next = self.next_boundary(self.cursor_offset());
-            if self.cursor_offset() == next {
+            if offset == self.cursor_offset() {
                 window.play_system_bell();
                 return;
             }
-            self.select_to(next, window, cx)
+            self.select_to(offset, window, cx);
         }
-        self.replace_text_in_range(None, "", window, cx)
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    fn delete_word_left(&mut self, _: &DeleteWordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        let start = previous_word_start(&self.content[..self.cursor_offset()]);
+        self.delete_to(start, window, cx);
+    }
+
+    fn delete_to_start(&mut self, _: &DeleteToStart, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_to(0, window, cx);
+    }
+
+    fn delete_to_end(&mut self, _: &DeleteToEnd, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_to(self.content.len(), window, cx);
     }
 
     fn on_mouse_down(
@@ -690,6 +717,9 @@ impl Render for LineInput {
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_to_start))
+            .on_action(cx.listener(Self::delete_to_end))
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
             .on_action(cx.listener(Self::select_left))
@@ -714,5 +744,24 @@ impl Render for LineInput {
 impl Focusable for LineInput {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::previous_word_start;
+
+    #[test]
+    fn ctrl_w_removes_one_word_and_trailing_whitespace() {
+        for (prefix, kept) in [
+            ("", ""),
+            ("   ", ""),
+            ("one", ""),
+            ("one  two-three!  ", "one  "),
+            ("café 👩🏽‍💻", "café "),
+            ("feito\tação", "feito\t"),
+        ] {
+            assert_eq!(&prefix[..previous_word_start(prefix)], kept);
+        }
     }
 }

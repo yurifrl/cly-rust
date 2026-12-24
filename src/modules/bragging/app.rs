@@ -505,6 +505,17 @@ fn register_key_bindings(cx: &mut App) {
         KeyBinding::new("shift-right", input::SelectRight, None),
         KeyBinding::new("home", input::Home, None),
         KeyBinding::new("end", input::End, None),
+        KeyBinding::new("ctrl-w", input::DeleteWordLeft, Some("LineInput")),
+        KeyBinding::new("ctrl-u", input::DeleteToStart, Some("LineInput")),
+        KeyBinding::new("ctrl-k", input::DeleteToEnd, Some("LineInput")),
+        KeyBinding::new("ctrl-e", input::End, Some("LineInput")),
+        KeyBinding::new("ctrl-b", input::Left, Some("LineInput")),
+        KeyBinding::new("ctrl-f", input::Right, Some("LineInput")),
+        KeyBinding::new("ctrl-h", input::Backspace, Some("LineInput")),
+        KeyBinding::new("ctrl-d", input::Delete, Some("LineInput")),
+        // On other platforms secondary-a already binds Ctrl+A to Select All.
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("ctrl-a", input::Home, Some("LineInput")),
         KeyBinding::new("ctrl-cmd-space", input::ShowCharacterPalette, None),
         KeyBinding::new("enter", NextLine, None),
         KeyBinding::new("escape", Snooze, None),
